@@ -1,0 +1,5 @@
+# gitleaks config: the default rules, no allowlist. If a false positive ever
+# needs an allowlist, pin the exact text AND the file it lives in; never
+# allowlist a path wholesale.
+[extend]
+useDefault = true
