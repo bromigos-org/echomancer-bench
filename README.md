@@ -387,3 +387,7 @@ The benchmark datasets themselves are not in the repository and are downloaded b
 
 No licence has been granted yet for ECHOMANCER bench's own code. Third-party parts
 keep their own licences (see the notices file).
+
+## Licence
+
+The code is licensed `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
