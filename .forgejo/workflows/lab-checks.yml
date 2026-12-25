@@ -1,0 +1,96 @@
+name: Lab checks
+
+# What a change must pass on our own Git server (Forgejo) before it lands: lint, tests and the secret scan.
+# Forgejo reads this folder and none of .github/workflows; GitHub never reads this one.
+# Nothing here is deployed.
+#
+# candidate/** is the commit that would land, and its run decides. A landing waits for each job
+# by name, and a skipped job doesn't count: never rename one, give one an `if:`, or use `paths:`.
+# No secret and no write.
+on:
+  push:
+    branches: ["agent/**", "builder/**", "candidate/**"]
+
+concurrency:
+  group: lab-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests of the bench
+    runs-on: lab-any
+    container:
+      image: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    timeout-minutes: 20
+    steps:
+      # No action, so nothing of this comes from GitHub. The token is used for this fetch and kept nowhere.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          umask 022
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          auth="Authorization: Basic $(printf 'forge:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraHeader=$auth" fetch -q --no-tags "$FORGE_INTERNAL_URL/$REPO.git" "$REF" "+refs/heads/$MAIN:refs/remotes/origin/$MAIN"
+          git checkout -q --detach "$SHA" || { echo "::error::$SHA is not on $REF any more: this run tested nothing"; exit 1; }
+          git log -1 --format="%H $REF %s"
+          echo "BASE=$(git merge-base "origin/$MAIN" HEAD)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        working-directory: echomancer_bench
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/uv" && "$RUNNER_TEMP/uv/bin/pip" install --quiet uv==0.14.0
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/uv/bin/uv" sync --locked
+      - name: Lint, format and tests
+        working-directory: echomancer_bench
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run pytest -q
+      - name: What it used
+        if: always()
+        run: grep -s . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events || true
+
+  leaks:
+    name: Secret scan
+    runs-on: lab-any
+    container:
+      image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    defaults:
+      run:
+        shell: sh
+    timeout-minutes: 10
+    steps:
+      # No action, so nothing of this comes from GitHub. The token is used for this fetch and kept nowhere.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          umask 022
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          auth="Authorization: Basic $(printf 'forge:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraHeader=$auth" fetch -q --no-tags "$FORGE_INTERNAL_URL/$REPO.git" "$REF" "+refs/heads/$MAIN:refs/remotes/origin/$MAIN"
+          git checkout -q --detach "$SHA" || { echo "::error::$SHA is not on $REF any more: this run tested nothing"; exit 1; }
+          git log -1 --format="%H $REF %s"
+          echo "BASE=$(git merge-base "origin/$MAIN" HEAD)" >> "$GITHUB_ENV"
+      # gitleaks, as GitHub's gitleaks.yml runs it: the commits this change adds, then the files as they are.
+      - name: Scan the commits, then the files
+        run: |
+          set -eu
+          range="$BASE..HEAD"
+          [ "$(git rev-parse HEAD)" != "$BASE" ] || range="-n 1 HEAD"
+          gitleaks git . --no-banner --redact=100 --config .gitleaks.toml --log-opts="$range"
+          gitleaks dir . --no-banner --redact=100 --config .gitleaks.toml
