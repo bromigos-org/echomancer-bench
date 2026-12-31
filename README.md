@@ -352,7 +352,9 @@ uv run pytest -q
 ```
 
 CI installs Python 3.13, runs these four checks, and does not start Compose,
-download data, or call a model endpoint.
+download data, or call a model endpoint. A change lands
+on `main` on our own Git server, only once the same checks and a secret scan have
+passed there ([`lab-checks.yml`](.forgejo/workflows/lab-checks.yml)); GitHub has a copy.
 
 ## Research sources
 
